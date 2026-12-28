@@ -1,8 +1,8 @@
-//! Serveur de synchronisation de Roselet : il garde UN fichier chiffré et son numéro de
-//! version. Il ne peut pas le lire : la clé ne quitte jamais les machines, et c'est l'app qui
+//! Serveur de synchronisation de Roselet : pour chaque personne (un « espace »), il garde UN
+//! fichier chiffré et son numéro de version. Il ne peut pas le lire : la clé ne quitte jamais les machines, et c'est l'app qui
 //! fusionne (étape 40 de Roselet).
 
-pub mod machines;
+pub mod access;
 pub mod server;
 pub mod store;
 
@@ -20,6 +20,15 @@ pub fn create_dir(dir: &Path) -> io::Result<()> {
         builder.mode(0o700);
     }
     builder.create(dir)
+}
+
+/// Contenu d'un dossier, vide s'il n'existe pas.
+fn entries(dir: &Path) -> io::Result<Vec<std::fs::DirEntry>> {
+    match std::fs::read_dir(dir) {
+        Ok(entries) => entries.collect(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
 }
 
 /// Ouvre (ou crée) un fichier lisible par son seul propriétaire.

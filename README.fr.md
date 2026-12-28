@@ -6,7 +6,7 @@ Un petit serveur pour vos propres machines [Roselet](https://github.com/hermash-
 
 > État : le serveur est prêt, mais **aucune version publiée de Roselet ne s’en sert encore**. La synchronisation dans l’app est l’étape suivante.
 
-Un programme d’environ 1 Mo, sans base de données, sans page web, sans compte. Un serveur est fait pour une seule personne : chaque machine autorisée a accès à tout le fichier.
+Un programme d’environ 1 Mo, sans base de données ni page web. Il sert une seule personne, ou plusieurs qui ne se voient jamais ([espaces](#plusieurs-personnes)).
 
 ## Installer avec Docker
 
@@ -41,13 +41,26 @@ Pour un PC (amd64) ou un Raspberry Pi avec un système 64 bits (arm64).
 | `add <machine>` | autorise une machine et affiche son jeton |
 | `revoke <machine>` | refuse une machine aussitôt, sans toucher aux autres |
 | `machines` | liste les machines autorisées |
-| `versions` | liste les versions gardées |
+| `versions [<espace>]` | liste les versions gardées |
 
 Une machine est perdue ou volée : révoquez-la. Elle garde ce qu’elle avait déjà téléchargé, protégé par son mot de passe maître : changez les mots de passe importants.
 
+## Plusieurs personnes
+
+Donnez un **espace** à chaque personne : son fichier, son historique, ses machines et son code de synchronisation. Un jeton n’ouvre que son propre espace, et rien ne montre que les autres existent.
+
+```sh
+docker compose exec roselet-sync /roselet-sync create alice
+docker compose exec roselet-sync /roselet-sync add alice/portable
+```
+
+`spaces` les liste avec leur taille, et `delete alice --yes` supprime un espace avec son fichier, son historique et ses jetons. Un espace prend 320 Mo au plus (20 versions de 16 Mo), et un espace très actif ne retarde pas les autres.
+
+Les espaces ne servent pas à partager des hôtes entre personnes. Celui qui tient le serveur ne peut pas lire les fichiers, mais il voit les noms des espaces et des machines, les dates et les tailles, et il peut supprimer un fichier. Avec Tailscale, l’autre personne doit aussi avoir accès à votre machine (un partage Tailscale, par exemple).
+
 ## Ce que sait le serveur
 
-- **Il sait :** les noms que vous donnez à vos machines, quand chacune a envoyé un fichier, et la taille du fichier.
+- **Il sait :** les noms des espaces et des machines, quand chacune a envoyé un fichier, et la taille du fichier.
 - **Il ne sait pas :** les hôtes, les utilisateurs, les mots de passe, les clés, les réglages, ni la clé du fichier. Un fichier qui n’est pas chiffré est refusé.
 - **Quelqu’un qui prend le contrôle du serveur** peut supprimer le fichier, ou en redonner un ancien. Il ne peut ni le lire, ni en fabriquer un faux.
 - Les jetons font 256 bits de hasard ; seul leur SHA-256 est gardé. Ni jeton ni contenu n’est écrit dans le journal.
@@ -55,7 +68,7 @@ Une machine est perdue ou volée : révoquez-la. Elle garde ce qu’elle avait d
 
 ## Sauvegarde
 
-Tout est dans le volume `data` : `versions/` (les 20 dernières versions, chiffrées) et `machines.json` (noms et empreintes des jetons). Copiez-le quand vous voulez, même pendant que le serveur tourne.
+Tout est dans le volume `data` : `spaces/` (les 20 dernières versions de chaque espace, chiffrées) et `tokens/` (noms et empreintes des jetons). Copiez-le quand vous voulez, même pendant que le serveur tourne.
 
 ## Sans Docker
 

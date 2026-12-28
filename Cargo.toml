@@ -1,6 +1,6 @@
 [package]
 name = "roselet-sync"
-description = "Self-hosted server that keeps one encrypted Roselet file, without being able to read it"
+description = "Self-hosted server that keeps one encrypted Roselet file per person, without being able to read it"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"

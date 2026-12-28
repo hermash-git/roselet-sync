@@ -1,15 +1,17 @@
-//! Versions du fichier chiffré : un fichier par version, `<numéro>_<machine>.age`. La version
-//! courante est celle qui a le plus grand numéro.
+//! Versions du fichier chiffré de chaque espace : un fichier par version,
+//! `spaces/<espace>/versions/<numéro>_<machine>.age`. La version courante est celle qui a le
+//! plus grand numéro.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
 
-/// Versions gardées, la courante comprise.
+/// Versions gardées par espace, la courante comprise.
 pub const KEPT: usize = 20;
 /// Même limite que l'import de Roselet.
 pub const MAX_SIZE: usize = 16 * 1024 * 1024;
@@ -42,17 +44,26 @@ impl From<io::Error> for PutError {
     }
 }
 
+pub(crate) fn spaces_dir(data: &Path) -> PathBuf {
+    data.join("spaces")
+}
+
+pub(crate) fn versions_dir(data: &Path, space: &str) -> PathBuf {
+    spaces_dir(data).join(space).join("versions")
+}
+
 pub struct Store {
-    dir: PathBuf,
-    /// Une écriture à la fois : comparer le numéro puis écrire ne doit faire qu'un.
-    writing: Mutex<()>,
+    data: PathBuf,
+    /// Une écriture à la fois par espace : comparer le numéro puis écrire ne doit faire qu'un,
+    /// et personne n'attend l'envoi d'un autre.
+    writing: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     /// Tenu tant que le serveur tourne : deux serveurs sur le même dossier s'écraseraient.
     _lock: Option<File>,
 }
 
 fn parse_name(name: &str) -> Option<(u64, &str)> {
     let (number, machine) = name.strip_suffix(".age")?.split_once('_')?;
-    let valid = crate::machines::is_valid_name(machine);
+    let valid = crate::access::is_valid_name(machine);
     (number.len() == 20 && valid).then_some((number.parse().ok()?, machine))
 }
 
@@ -60,7 +71,7 @@ impl Store {
     /// Pour le serveur : seul à écrire dans ce dossier.
     pub fn open(data: &Path) -> io::Result<Self> {
         let mut store = Self::read_only(data);
-        crate::create_dir(&store.dir)?;
+        crate::create_dir(&spaces_dir(data))?;
         let lock = File::create(data.join("server.lock"))?;
         lock.try_lock().map_err(|e| match e {
             std::fs::TryLockError::WouldBlock => {
@@ -75,21 +86,15 @@ impl Store {
     /// Pour les commandes, pendant que le serveur tourne.
     pub fn read_only(data: &Path) -> Self {
         Self {
-            dir: data.join("versions"),
-            writing: Mutex::new(()),
+            data: data.into(),
+            writing: Mutex::default(),
             _lock: None,
         }
     }
 
-    fn files(&self) -> io::Result<Vec<(u64, String, PathBuf)>> {
-        let entries = match std::fs::read_dir(&self.dir) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(e),
-        };
+    fn files(&self, space: &str) -> io::Result<Vec<(u64, String, PathBuf)>> {
         let mut found = Vec::new();
-        for entry in entries {
-            let entry = entry?;
+        for entry in crate::entries(&versions_dir(&self.data, space))? {
             let name = entry.file_name();
             if let Some((number, machine)) = name.to_str().and_then(parse_name) {
                 found.push((number, machine.to_owned(), entry.path()));
@@ -100,14 +105,14 @@ impl Store {
     }
 
     /// Numéro de la version courante, 0 si rien n'a encore été envoyé.
-    pub fn current(&self) -> io::Result<u64> {
-        Ok(self.files()?.last().map_or(0, |(number, ..)| *number))
+    pub fn current(&self, space: &str) -> io::Result<u64> {
+        Ok(self.files(space)?.last().map_or(0, |(number, ..)| *number))
     }
 
     /// Versions gardées, de la plus récente à la plus ancienne.
-    pub fn versions(&self) -> io::Result<Vec<Version>> {
+    pub fn versions(&self, space: &str) -> io::Result<Vec<Version>> {
         let mut versions = Vec::new();
-        for (version, machine, path) in self.files()?.into_iter().rev() {
+        for (version, machine, path) in self.files(space)?.into_iter().rev() {
             let meta = match std::fs::metadata(&path) {
                 Ok(meta) => meta,
                 // Retirée entre-temps par un envoi.
@@ -126,10 +131,10 @@ impl Store {
     }
 
     /// Contenu d'une version (`None` : la courante) et son numéro.
-    pub fn get(&self, version: Option<u64>) -> io::Result<Option<(u64, Vec<u8>)>> {
+    pub fn get(&self, space: &str, version: Option<u64>) -> io::Result<Option<(u64, Vec<u8>)>> {
         // Une version peut disparaître entre la liste et la lecture : on relit la liste.
         loop {
-            let mut files = self.files()?.into_iter().rev();
+            let mut files = self.files(space)?.into_iter().rev();
             let Some((number, _, path)) = files.find(|(n, ..)| version.is_none_or(|v| v == *n))
             else {
                 return Ok(None);
@@ -144,21 +149,32 @@ impl Store {
 
     /// Range une nouvelle version, faite à partir de `base`. Refusée si `base` n'est plus la
     /// version courante : la machine doit d'abord fusionner.
-    pub fn put(&self, base: u64, machine: &str, bytes: &[u8]) -> Result<u64, PutError> {
+    pub fn put(
+        &self,
+        space: &str,
+        machine: &str,
+        base: u64,
+        bytes: &[u8],
+    ) -> Result<u64, PutError> {
         if bytes.len() > MAX_SIZE {
             return Err(PutError::TooBig);
         }
         if !bytes.starts_with(AGE_HEADER) {
             return Err(PutError::NotEncrypted);
         }
-        let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
-        let files = self.files()?;
+        let writing = {
+            let mut all = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+            Arc::clone(all.entry(space.to_owned()).or_default())
+        };
+        let _writing = writing.lock().unwrap_or_else(PoisonError::into_inner);
+        let files = self.files(space)?;
         let current = files.last().map_or(0, |(number, ..)| *number);
         if base != current {
             return Err(PutError::Conflict(current));
         }
         let next = current + 1;
-        let path = self.dir.join(format!("{next:020}_{machine}.age"));
+        let dir = versions_dir(&self.data, space);
+        let path = dir.join(format!("{next:020}_{machine}.age"));
         crate::write_atomic(&path, bytes)?;
         // La nouvelle version est à l'abri : un ménage raté ne doit pas la faire refuser.
         let extra = (files.len() + 1).saturating_sub(KEPT);

@@ -43,6 +43,10 @@ expect "late upload" 409 "$(status -H "Authorization: Bearer $laptop" -H 'rosele
 docker exec "$name" /roselet-sync revoke laptop >/dev/null
 expect "revoked machine" 401 "$(status -H "Authorization: Bearer $laptop" "$url/v1/data")"
 
+docker exec "$name" /roselet-sync create alice >/dev/null
+alice=$(docker exec "$name" /roselet-sync add alice/pc 2>/dev/null)
+expect "another space is empty" 204 "$(status -H "Authorization: Bearer $alice" "$url/v1/data")"
+
 docker restart "$name" >/dev/null
 wait_ready
 expect "download after a restart" 200 "$(status -H "Authorization: Bearer $pc" "$url/v1/data")"

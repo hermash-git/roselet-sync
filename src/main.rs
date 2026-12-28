@@ -4,19 +4,26 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use roselet_sync::machines::Machines;
+use roselet_sync::access::{self, Access, DEFAULT_SPACE, split_name};
 use roselet_sync::store::Store;
 use roselet_sync::{create_dir, server};
 
 const HELP: &str = "\
-roselet-sync: keeps one encrypted Roselet file for your machines, without being able to read it
+roselet-sync: keeps one encrypted Roselet file per person, without being able to read it
 
-  roselet-sync serve             start the server
-  roselet-sync add <machine>     allow a machine and show its token, once
-  roselet-sync revoke <machine>  refuse a machine from now on
-  roselet-sync machines          list the allowed machines
-  roselet-sync versions          list the kept versions
-  roselet-sync health            check that the server answers
+  roselet-sync serve               start the server
+  roselet-sync add <machine>       allow a machine and show its token, once
+  roselet-sync revoke <machine>    refuse a machine from now on
+  roselet-sync machines            list the allowed machines
+  roselet-sync versions [<space>]  list the kept versions
+  roselet-sync health              check that the server answers
+
+Several people on one server: one space each, unseen by the others.
+
+  roselet-sync create <space>        make a space
+  roselet-sync add <space>/<machine> allow a machine in this space (revoke: same form)
+  roselet-sync spaces                list the spaces
+  roselet-sync delete <space> --yes  delete a space, its file and its tokens
 
   ROSELET_SYNC_DATA    data folder (default: ./data)
   ROSELET_SYNC_LISTEN  address and port (default: 127.0.0.1:8470)
@@ -45,12 +52,30 @@ fn main() -> ExitCode {
     let result = match args[..] {
         ["serve"] => serve(),
         ["add", name] => add(name),
-        ["revoke", name] => Machines::new(&data())
-            .revoke(name)
-            .map(|()| println!("{name} is refused from now on."))
+        ["revoke", name] => {
+            let (space, machine) = split_name(name);
+            Access::new(&data())
+                .revoke(space, machine)
+                .map(|()| println!("{name} is refused from now on."))
+                .map_err(Into::into)
+        }
+        ["create", space] => Access::new(&data())
+            .create_space(space)
+            .map(|()| println!("Space {space} is ready: roselet-sync add {space}/<machine>"))
             .map_err(Into::into),
+        ["delete", space, "--yes"] => Access::new(&data())
+            .delete_space(space)
+            .map(|()| println!("Space {space} is deleted."))
+            .map_err(Into::into),
+        ["delete", space] => Err(format!(
+            "this deletes the file of {space}, its {} kept versions and its tokens; add --yes to confirm",
+            roselet_sync::store::KEPT
+        )
+        .into()),
+        ["spaces"] => spaces(),
         ["machines"] => machines(),
-        ["versions"] => versions(),
+        ["versions"] => versions(DEFAULT_SPACE),
+        ["versions", space] => versions(space),
         ["health"] => health(),
         [] | ["help" | "-h" | "--help"] => {
             print!("{HELP}");
@@ -75,23 +100,41 @@ fn main() -> ExitCode {
 }
 
 fn add(name: &str) -> Result<(), Failure> {
-    let data = data();
-    create_dir(&data)?;
-    let token = Machines::new(&data).add(name)?;
+    let (space, machine) = split_name(name);
+    let token = Access::new(&data()).add(space, machine)?;
     eprintln!("Token of {name}, shown only once. Paste it in Roselet on that machine:");
     println!("{token}");
     Ok(())
 }
 
 fn machines() -> Result<(), Failure> {
-    for machine in Machines::new(&data()).list()? {
-        println!("{}\tadded {}", machine.name, date(machine.created_at));
+    for machine in Access::new(&data()).machines()? {
+        let added = date(machine.created_at);
+        println!("{}/{}\tadded {added}", machine.space, machine.name);
     }
     Ok(())
 }
 
-fn versions() -> Result<(), Failure> {
-    for v in Store::read_only(&data()).versions()? {
+fn spaces() -> Result<(), Failure> {
+    let data = data();
+    let (access, store) = (Access::new(&data), Store::read_only(&data));
+    let machines = access.machines()?;
+    for space in access.spaces()? {
+        let count = machines.iter().filter(|m| m.space == space).count();
+        let versions = store.versions(&space)?;
+        let size: u64 = versions.iter().map(|v| v.size).sum();
+        let last = versions.first().map_or("never".into(), |v| date(v.at));
+        println!("{space}\t{count} machines\tlast upload {last}\t{size} bytes");
+    }
+    Ok(())
+}
+
+fn versions(space: &str) -> Result<(), Failure> {
+    let data = data();
+    if !Access::new(&data).spaces()?.iter().any(|s| s == space) {
+        return Err(access::Error::NoSpace.into());
+    }
+    for v in Store::read_only(&data).versions(space)? {
         let (at, size) = (date(v.at), v.size);
         println!("{}\t{at}\t{}\t{size} bytes", v.version, v.machine);
     }
@@ -121,12 +164,11 @@ fn serve() -> Result<(), Failure> {
     let (data, address) = (data(), listen()?);
     create_dir(&data)?;
     let store = Store::open(&data)?;
-    let machines = Machines::new(&data);
-    if machines.list()?.is_empty() {
+    let access = Access::new(&data);
+    if access.machines()?.is_empty() {
         eprintln!("No machine is allowed yet: run `roselet-sync add <machine>`.");
     }
-    let current = store.current()?;
-    let app = server::router(store, machines);
+    let app = server::router(store, access);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -135,7 +177,7 @@ fn serve() -> Result<(), Failure> {
             .await
             .map_err(|e| format!("cannot listen on {address}: {e}"))?;
         let address = listener.local_addr()?;
-        eprintln!("Listening on http://{address}, current version {current}");
+        eprintln!("Listening on http://{address}");
         let server = axum::serve(listener, app).with_graceful_shutdown(stopped());
         // Une connexion qui traîne ne retient pas l'arrêt ; une écriture commencée se termine
         // toujours (l'exécuteur l'attend avant de rendre la main).

@@ -164,7 +164,10 @@ fn two_machines_share_one_file_without_overwriting_each_other() {
     assert!(list.starts_with("[{\"version\":2,\"machine\":\"portable\",\"size\":28,\"at\":"));
 
     let log = server.log.lock().unwrap().clone();
-    assert!(log.contains("version 2 from portable (28 bytes)"), "{log}");
+    assert!(
+        log.contains("version 2 from default/portable (28 bytes)"),
+        "{log}"
+    );
     assert!(
         !log.contains("roselet_") && !log.contains("fusion"),
         "{log}"
@@ -192,6 +195,62 @@ fn a_revoked_or_unknown_machine_gets_nothing() {
     assert_eq!(server.send("GET /v1/health HTTP/1.1", b"").body, b"ok\n");
     let read = server.get("/v1/data", &pc);
     assert_eq!((read.version(), read.body), (Some(1), age("un")));
+}
+
+#[test]
+fn people_on_the_same_server_never_see_each_other() {
+    let server = Server::start("spaces");
+    assert!(!command(&server.data, &["add", "alice/pc"]).status.success());
+    for space in ["alice", "bob"] {
+        assert!(command(&server.data, &["create", space]).status.success());
+    }
+    let (alice, bob) = (server.add("alice/pc"), server.add("bob/pc"));
+    assert_eq!(server.put(&alice, 0, &age("a1")).version(), Some(1));
+    assert_eq!(server.put(&alice, 1, &age("a2")).version(), Some(2));
+    // Pour Bob, tout est comme s'il était seul.
+    assert_eq!(server.get("/v1/data", &bob).version(), Some(0));
+    assert_eq!(server.get("/v1/versions", &bob).body, b"[]");
+    for path in [
+        "/v1/data/1",
+        "/v1/data/2",
+        "/v1/data/alice",
+        "/v1/data/..%2Falice",
+    ] {
+        assert_eq!(server.get(path, &bob).status, 404, "{path}");
+    }
+    assert_eq!(server.put(&bob, 0, &age("b1")).version(), Some(1));
+    assert_eq!(server.get("/v1/data", &alice).body, age("a2"));
+
+    // Alice prend toutes ses places avec des envois qui n'en finissent pas.
+    let slow: Vec<TcpStream> = (0..6)
+        .map(|_| {
+            let mut stream = TcpStream::connect(&server.address).unwrap();
+            let head = format!(
+                "PUT /v1/data HTTP/1.1\r\nHost: t\r\nAuthorization: Bearer {alice}\r\nroselet-base: 2\r\nContent-Length: 1000\r\n\r\nage"
+            );
+            stream.write_all(head.as_bytes()).unwrap();
+            stream
+        })
+        .collect();
+    std::thread::sleep(Duration::from_millis(300));
+    let started = Instant::now();
+    assert_eq!(server.put(&bob, 1, &age("b2")).version(), Some(2));
+    assert!(started.elapsed() < Duration::from_millis(900));
+    drop(slow);
+
+    let refused = command(&server.data, &["delete", "alice"]);
+    assert!(!refused.status.success());
+    assert_eq!(server.get("/v1/data", &alice).status, 200);
+    let shown = command(&server.data, &["spaces"]).stdout;
+    let shown = String::from_utf8(shown).unwrap();
+    assert!(
+        shown.starts_with("alice\t1 machines\tlast upload 20"),
+        "{shown}"
+    );
+    let deleted = command(&server.data, &["delete", "alice", "--yes"]);
+    assert!(deleted.status.success());
+    assert_eq!(server.get("/v1/data", &alice).status, 401);
+    assert_eq!(server.get("/v1/data", &bob).body, age("b2"));
 }
 
 /// Un robot qui essaie des jetons ne bloque pas une machine autorisée.
@@ -305,6 +364,6 @@ fn a_restart_keeps_everything_and_a_stop_is_clean() {
     assert!(
         String::from_utf8(shown)
             .unwrap()
-            .starts_with("pc\tadded 20")
+            .starts_with("default/pc\tadded 20")
     );
 }

@@ -6,7 +6,7 @@ A small server for your own [Roselet](https://github.com/hermash-git/Roselet) ma
 
 > Status: the server is ready, but **no released version of Roselet uses it yet**. Synchronisation in the app is the next step.
 
-One program of about 1 MB, no database, no web page, no account. One server is for one person: every allowed machine has access to the whole file.
+One program of about 1 MB, no database, no web page. It serves one person, or several who never see each other ([spaces](#several-people)).
 
 ## Install with Docker
 
@@ -41,13 +41,26 @@ For a PC (amd64) or a Raspberry Pi with a 64-bit system (arm64).
 | `add <machine>` | allow a machine and show its token |
 | `revoke <machine>` | refuse a machine at once, without touching the others |
 | `machines` | list the allowed machines |
-| `versions` | list the kept versions |
+| `versions [<space>]` | list the kept versions |
 
 A machine is lost or stolen: revoke it. It keeps what it had already downloaded, protected by its master password: change the passwords that matter.
 
+## Several people
+
+Give each person a **space**: their own file, history, machines and synchronisation key. A token opens only its own space, and nothing shows that the others exist.
+
+```sh
+docker compose exec roselet-sync /roselet-sync create alice
+docker compose exec roselet-sync /roselet-sync add alice/laptop
+```
+
+`spaces` lists them with their size, and `delete alice --yes` removes a space with its file, its history and its tokens. A space takes 320 MB at most (20 versions of 16 MB), and one busy space does not hold up the others.
+
+Spaces are not for sharing hosts between people. Whoever runs the server cannot read the files, but sees the names of the spaces and machines, dates and sizes, and can delete a file. With Tailscale, the other person also needs access to your machine (a Tailscale share, for example).
+
 ## What the server knows
 
-- **Knows:** the names you give to your machines, when each one sent a file, and the size of the file.
+- **Knows:** the names of the spaces and machines, when each one sent a file, and the size of the file.
 - **Does not know:** hosts, users, passwords, keys, settings, nor the key of the file. A file that is not encrypted is refused.
 - **Someone who takes over the server** can delete the file, or give back an old one. They cannot read it or make a false one.
 - Tokens are 256 random bits; only their SHA-256 is kept. Tokens and contents are never written to the log.
@@ -55,7 +68,7 @@ A machine is lost or stolen: revoke it. It keeps what it had already downloaded,
 
 ## Backup
 
-Everything is in the `data` volume: `versions/` (the last 20 versions, encrypted) and `machines.json` (names and token fingerprints). Copy it whenever you like, even while the server is running.
+Everything is in the `data` volume: `spaces/` (the last 20 versions of each space, encrypted) and `tokens/` (names and token fingerprints). Copy it whenever you like, even while the server is running.
 
 ## Without Docker
 
