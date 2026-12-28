@@ -1,0 +1,16 @@
+services:
+  roselet-sync:
+    image: ghcr.io/hermash-git/roselet-sync:latest
+    container_name: roselet-sync
+    restart: unless-stopped
+    # This machine only: HTTPS is added in front (Tailscale Serve or a proxy).
+    ports:
+      - "127.0.0.1:8470:8470"
+    volumes:
+      - data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  data:
