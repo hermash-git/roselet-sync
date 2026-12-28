@@ -1,6 +1,6 @@
 //! Serveur de synchronisation de Roselet : pour chaque personne (un « espace »), il garde UN
-//! fichier chiffré et son numéro de version. Il ne peut pas le lire : la clé ne quitte jamais les machines, et c'est l'app qui
-//! fusionne (étape 40 de Roselet).
+//! fichier chiffré et son numéro de version. Il ne peut pas le lire : la clé ne quitte jamais
+//! les machines, et c'est l'app qui fusionne (étape 40 de Roselet).
 
 pub mod access;
 pub mod server;
