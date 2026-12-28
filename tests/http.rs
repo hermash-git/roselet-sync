@@ -266,8 +266,8 @@ fn many_wrong_tokens_do_not_lock_a_machine_out() {
         std::thread::sleep(Duration::from_millis(300));
         let started = Instant::now();
         assert_eq!(server.put(&pc, 0, &age("un")).status, 204);
-        // Une place attendue le serait 10 s (`BUSY_WAIT`).
-    assert!(started.elapsed() < Duration::from_secs(5));
+        // Large : seule compte la réponse, pas la vitesse de la machine de test.
+        assert!(started.elapsed() < Duration::from_secs(5));
         let answers: Vec<u16> = robots.into_iter().map(|r| r.join().unwrap()).collect();
         assert!(answers.iter().all(|s| matches!(s, 401 | 429)));
         assert!(answers.contains(&429));
