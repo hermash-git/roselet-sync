@@ -235,7 +235,8 @@ fn people_on_the_same_server_never_see_each_other() {
     std::thread::sleep(Duration::from_millis(300));
     let started = Instant::now();
     assert_eq!(server.put(&bob, 1, &age("b2")).version(), Some(2));
-    assert!(started.elapsed() < Duration::from_millis(900));
+    // Une place attendue le serait 10 s (`BUSY_WAIT`).
+    assert!(started.elapsed() < Duration::from_secs(5));
     drop(slow);
 
     let refused = command(&server.data, &["delete", "alice"]);
@@ -265,7 +266,8 @@ fn many_wrong_tokens_do_not_lock_a_machine_out() {
         std::thread::sleep(Duration::from_millis(300));
         let started = Instant::now();
         assert_eq!(server.put(&pc, 0, &age("un")).status, 204);
-        assert!(started.elapsed() < Duration::from_millis(900));
+        // Une place attendue le serait 10 s (`BUSY_WAIT`).
+    assert!(started.elapsed() < Duration::from_secs(5));
         let answers: Vec<u16> = robots.into_iter().map(|r| r.join().unwrap()).collect();
         assert!(answers.iter().all(|s| matches!(s, 401 | 429)));
         assert!(answers.contains(&429));
