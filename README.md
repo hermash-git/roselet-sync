@@ -4,7 +4,7 @@
 
 A small server for your own [Roselet](https://github.com/hermash-git/Roselet) machines. It keeps **one encrypted file** and its version number, and **cannot read it**: the key never leaves your machines, and Roselet does the merging.
 
-> Status: the server is ready, but **no released version of Roselet uses it yet**. Synchronisation in the app is the next step.
+> Status: works with **Roselet 0.6.0 or newer**, in Settings › Sync. Synchronisation is still **experimental** there: make an encrypted export first (Settings › Import and export).
 
 One program of about 1 MB, no database, no web page. It serves one person, or several who never see each other ([spaces](#several-people)).
 

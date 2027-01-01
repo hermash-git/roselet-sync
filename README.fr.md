@@ -4,7 +4,7 @@
 
 Un petit serveur pour vos propres machines [Roselet](https://github.com/hermash-git/Roselet). Il garde **un seul fichier chiffré** et son numéro de version, et **ne peut pas le lire** : la clé ne quitte jamais vos machines, et c’est Roselet qui fusionne.
 
-> État : le serveur est prêt, mais **aucune version publiée de Roselet ne s’en sert encore**. La synchronisation dans l’app est l’étape suivante.
+> État : fonctionne avec **Roselet 0.6.0 ou plus récent**, dans Réglages › Synchronisation. Elle y est encore **expérimentale** : faites d’abord un export chiffré (Réglages › Import et export).
 
 Un programme d’environ 1 Mo, sans base de données ni page web. Il sert une seule personne, ou plusieurs qui ne se voient jamais ([espaces](#plusieurs-personnes)).
 
